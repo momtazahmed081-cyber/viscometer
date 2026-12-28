@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Falling ball viscometer simulator</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191712);--ink:light-dark(#1b1a16,#f5f0e2);--field:light-dark(#f8cf3a,#4a3b08);--liq:light-dark(#d98e12,#c98518);--soft:light-dark(#5b574c,#bcb5a2);--line:light-dark(#cfcabb,#4b463a);--red:light-dark(#c8102e,#ff7b86);--glass:light-dark(#fff8dc,#2b240d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(30px,4.6vw,46px);line-height:1.05;margin:0 0 8px}h2{font-size:23px;line-height:1.15;margin:0 0 12px}p{margin:0 0 12px;max-width:68ch}
+button,select,input{font:inherit;color:inherit;min-height:44px}
+button,select,input[type=number]{border:1.5px solid var(--ink);border-radius:6px;background:var(--bg);padding:6px 12px}
+button{cursor:pointer;font-weight:600}:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+.rig{background:var(--field);padding:16px}.rig svg{display:block;width:100%;max-width:430px;margin:auto;height:auto}
+.rig text{font:600 14px Barlow,sans-serif;fill:var(--ink)}
+.side{padding:clamp(20px,3.5vw,44px)}
+.go{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 22px}#drop{background:var(--ink);color:var(--bg);padding-inline:26px}
+.big{font-size:clamp(46px,8vw,76px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:3px solid var(--ink);margin-top:16px;padding-top:12px}
+.res b{display:block;font-size:clamp(19px,2.6vw,27px);line-height:1.15;font-variant-numeric:tabular-nums}.res small{font-size:14px;color:var(--soft)}
+#msg{font-weight:600;margin-top:16px}
+.lcd{background:#1b1a16;border-radius:8px;padding:14px;width:max-content;max-width:100%}#lcd{margin:0;background:#a9c934;color:#1d2806;padding:10px 14px;border-radius:3px;font:600 clamp(17px,2.4vw,23px)/1.4 ui-monospace,Menlo,Consolas,monospace;min-width:17ch}
+@media(max-width:620px){.top{grid-template-columns:minmax(0,1fr)}.side{order:-1;padding:20px 16px}}
+</style>
+<main>
+<section class="top">
+<div class="rig"><svg id="rig" viewBox="0 0 400 620" role="img" aria-label="Tube with one IR sensor near the top and one near the bottom"></svg></div>
+<div class="side">
+<h1>Falling ball viscometer</h1>
+<p>The top IR starts the timer and the bottom IR stops it. The load cell gives the density and the NTC gives the temperature.</p>
+<div class="go"><button id="drop">Drop the ball</button>
+<select id="speed" aria-label="Playback speed"><option value="0.1">Slow motion 0.1×</option><option value="1" selected>Real time</option><option value="5">Fast 5×</option><option value="50">Very fast 50×</option></select></div>
+<div>Fall time</div><div class="big" id="clock">0.000 s</div>
+<div class="res">
+<div><small>True viscosity</small><b id="rt"></b><small>Pa·s</small></div>
+<div><small>Simple Stokes</small><b id="rs"></b><small id="rse"></small></div>
+<div><small>Your Arduino</small><b id="rc"></b><small id="rce"></small></div></div>
+<p id="msg" role="status"></p><div class="lcd"><pre id="lcd" aria-label="Arduino LCD"></pre></div>
+</div></section>
+
+<style>
+.band{padding:clamp(26px,4vw,48px) max(16px,4vw)}.in{max-width:1160px;margin:auto}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:16px 20px}
+.form label{display:block;font-weight:500}.form input,.form select{width:100%;margin-top:4px}
+.form small{display:block;color:var(--soft);font-size:14px;font-weight:400}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:36px}
+#plot{width:100%;height:270px;display:block}#plot text{font:14px Barlow,sans-serif;fill:var(--ink)}
+#checks{list-style:none;margin:0;padding:0}#checks li{border-top:1px solid var(--line);padding:10px 0}#checks b{display:block}#checks .bad b{color:var(--red)}
+</style>
+<section class="band" style="border-top:3px solid var(--ink)"><div class="in"><h2>Your setup</h2>
+<div class="form">
+<label>Liquid<select id="liq"></select></label>
+<label>True viscosity (Pa·s)<input type="number" id="eta" min="0.0005" step="any"></label>
+<label>Real liquid temperature (°C)<input type="number" id="T" min="0" max="100" step="any" value="24"><small id="tn"></small></label>
+<label>Real room temperature (°C)<input type="number" id="A" min="0" max="60" step="any" value="24"></label>
+<label>AMBIENT_C in your code (°C)<input type="number" id="Ac" min="0" max="60" step="any" value="25"><small>Your code has 25</small></label>
+<label>Load cell: liquid mass (g)<input type="number" id="ml" min="1" step="any"></label>
+<label>Liquid volume (mL)<input type="number" id="vol" min="1" step="any"><small>From tube diameter and liquid height</small></label>
+<label>Liquid density (kg/m³)<input type="number" id="rhof" min="500" step="any"></label>
+<label>Liquid height from bottom (cm)<input type="number" id="L" min="3" max="100" step="any" value="19"><small>FLUID_H_CM in your code</small></label>
+<label>Ball<select id="mat"></select></label>
+<label>Ball density (kg/m³)<input type="number" id="rhob" min="500" step="any"><small>From the mass and diameter in your code</small></label>
+<label>Ball diameter (mm)<input type="number" id="d" min="0.5" max="50" step="any" value="6"><small>Steel 6 mm, acrylic 8.3 mm in your code</small></label>
+<label>Tube inner diameter (mm)<input type="number" id="D" min="3" max="500" step="any" value="26.1"></label>
+<label>Between the two IRs (cm)<input type="number" id="G" min="3" max="100" step="any" value="15"></label>
+<label>Bottom IR to tube bottom (cm)<input type="number" id="B" min="0" max="50" step="any" value="2"><small>Assumed: top IR still 17 cm up</small></label>
+<label>Release height above top IR (cm)<input type="number" id="h" min="0.1" max="20" step="any" value="3"><small>Assumed, change to yours</small></label>
+</div></div></section>
+
+<section class="band" style="padding-top:0"><div class="in two">
+<div><h2>Ball speed on the way down</h2><svg id="plot" role="img" aria-label="Ball speed against distance fallen, with both IR beams marked"></svg></div>
+<div><h2>Can you trust this reading?</h2><ul id="checks"></ul></div>
+</div></section>
+
+<style>
+.log{background:var(--field)}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--ink);white-space:nowrap}
+.eq{font-size:19px;font-weight:600}
+</style>
+<section class="band log"><div class="in"><h2>Drop log</h2><div class="scroll"><table><thead><tr><th>Liquid</th><th>Ball</th><th>Time (s)</th><th>Simple (Pa·s)</th><th>Arduino (Pa·s)</th></tr></thead><tbody id="log"></tbody></table></div>
+<p style="margin-top:14px"><button id="clear">Clear log</button></p></div></section>
+
+<section class="band"><div class="in two"><div><h2>How it calculates</h2>
+<p class="eq">ρ liquid = mass ÷ volume</p><p class="eq">v = distance between the two IRs ÷ time</p><p class="eq">η = d²(ρ ball − ρ liquid)g ÷ 18v</p>
+<p>That is the simple Stokes result. The Arduino result runs the same steps as solveViscosity() in your code: Schiller–Naumann drag plus the Di Felice wall correction.</p></div>
+<div><h2>What it leaves out</h2><p>Splash and surface tension when the ball enters, air bubbles, the ball touching the wall, and the extra slowing just above the bottom. The simulated fall uses a different wall formula (Haberman–Sayre) from your code. It is only reliable for slow flow, so treat results above Reynolds number 1 as rough.</p>
+<p>Temperature changes the viscosity here only for glycerin and water. The other liquids stay at their approximate 20°C values. Use your own if you have them.</p></div></div></section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),g=9.81;
+const LIQ=[['Glycerin',1.41,1261],['Castor oil',.985,961],['Honey',10,1420],['Motor oil (SAE 30)',.29,891],['Olive oil',.084,915],['Water',.001,998],['Custom',null,null]];
+const MAT=[['Steel',7851,6],['Acrylic',1336,8.3],['Glass',2500],['Aluminium',2700],['Nylon',1140],['Custom',null]];
+$('liq').innerHTML=LIQ.map(l=>`<option>${l[0]}</option>`).join('');$('mat').innerHTML=MAT.map(l=>`<option>${l[0]}</option>`).join('');
+const F=['liq','eta','rhof','L','mat','rhob','d','D','T','A','Ac','vol','ml','G','B','h','speed'];
+let log=[],sim=null,p=null,raf=0;
+const wall=x=>(1-.75857*x**5)/(1-2.105*x+2.0865*x**3-1.7068*x**5+.72603*x**6);
+const factor=(Re,K)=>Math.max(K+.15*Re**.687,.44*Re/24);
+const fmt=x=>x==null||!isFinite(x)?'–':x>=100?x.toFixed(0):x>=1?x.toFixed(2):x>=.01?x.toFixed(3):x.toPrecision(2);
+function read(){const n=i=>parseFloat($(i).value);
+ return{eta:n('eta'),rf:n('rhof'),rb:n('rhob'),L:n('L')/100,d:n('d')/1000,D:n('D')/1000,G:n('G')/100,B:n('B')/100,T:n('T'),A:n('A'),Ac:n('Ac'),vol:n('vol'),h:n('h')/100}}
+function problem(p){
+ if(Object.values(p).some(x=>!isFinite(x)||x<0)||!p.eta||!p.d||!p.G||!p.L||!p.h||!p.D||!p.rb||!p.rf||!p.vol)return'Fill in every box with a positive number.';
+
+ if(p.d>=.8*p.D)return'The ball is too big for this tube. Keep it under 80% of the tube diameter.';
+ if(p.rb<=p.rf)return'This ball floats: it is lighter than the liquid, so it never reaches the bottom IR.';
+ return''}
+// z = depth of the ball's lowest point below the IR beam
+// Same steps as solveViscosity() in the Arduino sketch
+const cdOf=re=>re>1000?.44:24/re*(1+.15*re**.687);
+function reOf(cd){if(cd<=cdOf(1000))return 1000;let lo=1e-4,hi=1000;for(let i=0;i<40;i++){const m=Math.sqrt(lo*hi);if(cdOf(m)>cd)lo=m;else hi=m}return Math.sqrt(lo*hi)}
+function arduino(p,T){const vel=p.G/T,k=p.d/p.D,q=(1-k)/(1-.33*k);let Re=0,vi=vel;
+ for(let i=0;i<20;i++){vi=vel/q**((3.3+.085*Re)/(1+.1*Re));Re=reOf(4*p.d*g*(p.rb-p.rf)/(3*p.rf*vi*vi))}
+ const eta=p.rf*vi*p.d/Re,n=$('liq').value,hi=n==='Glycerin'?23:n==='Water'?180:18,dO=p.D+.004;
+ const kc=1+(1/(hi*Math.PI*p.D)+Math.log(dO/p.D)/(2*Math.PI*1.1))*8*Math.PI*dO,tw=p.A+(p.T-p.A)/kc;
+ return{Re,eta,vel,tw,tf:p.Ac+kc*(tw-p.Ac),reg:Re<.5?0:Re<1000?1:2}}
+function run(p){
+ const V=Math.PI*p.d**3/6,K=wall(p.d/p.D),Z=p.G+p.B,S=Z-p.L,pts=[];
+ let t=0,z=-p.h,v=0,tir=null,vir=0,tb=null;
+ for(let i=0;i<6e5;i++){
+  if(i%20===0)pts.push([t,z,v]);
+  const wet=z-p.d/2>=S,rho=wet?p.rf:1.2,mu=wet?p.eta:1.8e-5,k=wet?K:1;
+  const m=(p.rb+.5*rho)*V,Re=rho*v*p.d/mu,c=3*Math.PI*mu*p.d*factor(Re,k);
+  const dt=1e-4,nv=(v+dt*(p.rb-rho)*V*g/m)/(1+dt*c/m),nz=z+nv*dt;
+  if(tir===null&&nz>=0){tir=t+dt*(0-z)/(nz-z);vir=nv}
+  if(tb===null&&nz>=p.G)tb=t+dt*(p.G-z)/(nz-z);
+  if(nz>=Z){t+=dt*(Z-z)/(nz-z);v=nv;z=Z;break}
+  const steady=wet&&Math.abs(nv-v)<1e-7*nv;t+=dt;z=nz;v=nv;
+  if(steady){pts.push([t,z,v]);if(tir===null){tir=t-z/v;vir=v}if(tb===null)tb=t+(p.G-z)/v;t+=(Z-z)/v;z=Z;break}
+ }
+ pts.push([t,z,v]);
+ let lo=0,hi=100;const vt=(()=>{for(let i=0;i<90;i++){const q=(lo+hi)/2,r=18*p.eta*q*factor(p.rf*q*p.d/p.eta,K)/(p.d**2*(p.rb-p.rf)*g);r<1?lo=q:hi=q}return lo})();
+ const T=tb-tir,vm=p.G/T,es=p.d**2*(p.rb-p.rf)*g/(18*vm);
+ const ar=arduino(p,T),ec=ar.reg===2?null:ar.eta;
+ return{ar,pts,t,tb,tir,vir,vt,T,es,ec,K,Re:p.rf*vt*p.d/p.eta,v,S,E:.5*p.rb*V*v*v}}
+function at(t){const a=sim.pts;if(t<=0)return-p.h;if(t>=sim.t)return p.G+p.B;let lo=0,hi=a.length-1;while(hi-lo>1){const m=lo+hi>>1;a[m][0]<=t?lo=m:hi=m}
+ const A=a[lo],B=a[hi];return A[1]+(B[1]-A[1])*(t-A[0])/(B[0]-A[0]||1)}
+let geo;
+function drawRig(){
+ const Z=p.G+p.B,up=Math.max(p.h+p.d,p.L-Z)+.015,s=520/(up+Z),y=z=>40+(z+up)*s,w=Math.min(150,p.D*s*2),k=w/p.D,x0=200-w/2,S=Z-p.L,cm=x=>+(x*100).toFixed(1);
+ geo={y,r:Math.max(2,p.d*k/2)};const b=y(Z),y2=y(p.G);
+ $('rig').innerHTML=`<rect x="${x0-5}" y="24" width="${w+10}" height="${b-19}" rx="6" fill="var(--glass)" stroke="var(--ink)" stroke-width="3"/>
+ <rect x="${x0}" y="${y(S)}" width="${w}" height="${b-y(S)}" fill="var(--liq)"/><rect x="${x0+w*.08}" y="${y(S)}" width="${w*.1}" height="${b-y(S)}" fill="#fff" opacity=".28"/>
+ ${[[0,'Top IR'],[p.G,'Bottom IR']].map(([z,n],i)=>`<line x1="${x0-5}" x2="${x0+w+5}" y1="${y(z)}" y2="${y(z)}" stroke="var(--red)" stroke-width="3" stroke-dasharray="7 4"/>
+ <g id="ir${i}" fill="var(--ink)"><rect x="${x0-33}" y="${y(z)-11}" width="28" height="22" rx="3"/><rect x="${x0+w+5}" y="${y(z)-11}" width="28" height="22" rx="3"/></g><text x="${x0-40}" y="${y(z)+5}" text-anchor="end">${n}</text>`).join('')}
+ <rect x="${x0-20}" y="${b+6}" width="${w+40}" height="16" rx="3" fill="var(--ink)"/><text x="200" y="${b+42}" text-anchor="middle">Load cell</text>
+ <path d="M${x0+w+48} ${y(0)}V${y2}M${x0+w+42} ${y(0)}h12M${x0+w+42} ${y2}h12" stroke="var(--ink)" stroke-width="2" fill="none"/><text x="${x0+w+58}" y="${(y(0)+y2)/2+5}">${cm(p.G)} cm</text>
+ <text x="${x0-28}" y="${(y(0)+y2)/2-4}" text-anchor="end">Liquid</text><text x="${x0-28}" y="${(y(0)+y2)/2+14}" text-anchor="end">${cm(p.L)} cm</text>
+ <circle id="ball" cx="200" r="${geo.r}" fill="#5d6470" stroke="#15171b" stroke-width="1.5"/>
+ <text x="200" y="16" text-anchor="middle" style="font-weight:500">Tube ${+(p.D*1000).toFixed(1)} mm (widths drawn larger)</text>`;
+ place(-p.h)}
+function place(z){$('ball').setAttribute('cy',geo.y(z)-geo.r)}
+function drawPlot(){
+ const e=$('plot'),W=e.clientWidth,H=270;if(!sim||!W){e.innerHTML='';return}
+ const vm=Math.max(...sim.pts.map(q=>q[2]))*100*1.12,X=z=>50+(z+p.h)/(p.G+p.B+p.h)*(W-64),Y=v=>H-44-v*100/vm*(H-66),N=sim.pts.length,st=Math.max(1,N/600|0);
+ const path=sim.pts.filter((q,i)=>i%st===0||i===N-1||i<60).map((q,i)=>(i?'L':'M')+X(q[1]).toFixed(1)+' '+Y(q[2]).toFixed(1)).join('');
+ const ty=Y(sim.vt),show=sim.vt*100<vm;
+ e.innerHTML=`<path d="M50 14V${H-44}H${W-14}" stroke="var(--ink)" fill="none"/>${show?`<line x1="50" x2="${W-14}" y1="${ty}" y2="${ty}" stroke="var(--soft)" stroke-dasharray="5 5"/><text x="${W-14}" y="${ty>H-90?ty-9:ty+19}" text-anchor="end">terminal speed ${fmt(sim.vt*100)} cm/s</text>`:''}
+ ${[[0,"IR 1"],[p.G,"IR 2"]].map(([z,n])=>`<line x1="${X(z)}" x2="${X(z)}" y1="14" y2="${H-44}" stroke="var(--red)" stroke-width="2" stroke-dasharray="7 4"/><text x="${X(z)+(z?-6:6)}" y="30" text-anchor="${z?"end":"start"}">${n}</text>`).join("")}
+ <path d="${path}" stroke="var(--liq)" stroke-width="4" fill="none"/>
+ <text x="44" y="${H-40}" text-anchor="end">0</text><text x="44" y="26" text-anchor="end">${fmt(vm)}</text><text x="56" y="12">cm/s</text><text x="${W-14}" y="${H-24}" text-anchor="end">bottom</text><text x="50" y="${H-24}">release</text><text x="${(W+36)/2}" y="${H-5}" text-anchor="middle">distance fallen</text>`}
+function err(e){if(e==null)return'Re > 1000, invalid';const q=(e/p.eta-1)*100;return Math.abs(q)<.05?'matches':Math.abs(q)>=1000?(e/p.eta).toFixed(0)+'× too high':Math.abs(q).toFixed(1)+(q>0?'% too high':'% too low')}
+let lt=0;
+function lcd(n){const a=sim.ar,f=(x,k)=>x.toFixed(x<100?1:0);
+ return(n===0?a.reg===2?['Re>1000: invalid','Try lighter ball']:[`Mu:${f(a.eta*1e3)} cP${a.reg===1?'*':''}`,`Nu:${f(a.eta/p.rf*1e6)} cSt`]:n===1?[`T:${a.tf.toFixed(1)} C  ${/oil/i.test($('liq').value)?'O':'T'}/${$('mat').value[0]}`,`v:${a.vel.toFixed(3)} m/s`]:[`t=${sim.T.toFixed(2)}s Re=${a.Re.toFixed(a.Re<10?2:1)}`,`Tw=${a.tw.toFixed(1)}C src:IR`]).join('\n')}
+function show(done){clearInterval(lt);if(!sim)$('lcd').textContent='Check setup\n';else if(!done)$('lcd').textContent='Timing...\n';else{let g=0;const page=()=>{$('lcd').textContent=lcd(g++%3)};page();lt=setInterval(page,2000)}$('rs').textContent=done?fmt(sim.es):'–';$('rc').textContent=done?fmt(sim.ec):'–';$('rse').textContent=done?err(sim.es):'Pa·s';$('rce').textContent=done?err(sim.ec):'Pa·s'}
+function checks(){
+ if(!sim){$('checks').innerHTML='';return}
+ const s=sim,air=Math.max(0,Math.min(p.G,s.S)),off=Math.abs(s.vir/s.vt-1),c=[];
+ c.push([s.Re<1,`Reynolds number ${fmt(s.Re)}`,s.Re<1?'Slow, smooth flow. Stokes’ law can be used.':'Above 1, so simple Stokes’ law is not valid. Use a smaller or lighter ball, or a thicker liquid.']);
+ c.push([s.K<1.05,`Wall effect: drag is ${s.K.toFixed(2)}× larger`,`The ball is ${(p.d/p.D*100).toFixed(0)}% of the tube width. `+(s.K<1.05?'The effect is small.':'The wall slows it, so the wall correction in your code is needed.')]);
+ c.push([!air&&off<.02,air?`${(air*100).toFixed(1)} cm of air is being timed`:`Speed at the IR is ${fmt(s.vir/s.vt*100)}% of terminal speed`,air?'The IR beam is above the liquid, so the time includes the fall through air. Fill the liquid above the IR.':off<.02?'The ball is already steady when the timer starts.':'It should be close to 100%. Release the ball inside the liquid, further above the IR.']);
+
+ const w=visc($('liq').value,p.T);if(w){const q=Math.abs(visc($('liq').value,p.T+1)/w-1)*100;c.push(["Note",`1°C changes this liquid by about ${q.toFixed(1)}%`,'Let the NTC settle, and always write the temperature beside the viscosity.'])}
+ const te=s.ar.tf-p.T;c.push([Math.abs(te)<.5,`Your code shows ${s.ar.tf.toFixed(1)}°C, the liquid is ${p.T.toFixed(1)}°C`,Math.abs(te)<.5?'The room temperature in the code is close enough.':'AMBIENT_C is '+p.Ac+' in the code, but the room is '+p.A+'°C. Set it to the real value or use the second thermistor.']);
+ const e=p.d/p.B;c.push([p.B>=2*p.d,`Bottom IR is ${+(p.B*100).toFixed(1)} cm above the tube bottom`,p.B>=2*p.d?'Far enough, so the bottom hardly slows the ball while it is timed.':'Too close. The ball slows down just above the bottom. Move the sensor up.']);
+ $('checks').innerHTML=c.map(q=>`<li class="${q[0]?'':'bad'}"><b>${q[0]===true?"OK":q[0]||"Problem"}: ${q[1]}</b>${q[2]}</li>`).join('')}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';')}
+function drawLog(){$('log').innerHTML=log.length?log.map(r=>'<tr>'+r.map(c=>`<td>${esc(c)}</td>`).join('')+'</tr>').join(''):'<tr><td colspan="5">No drops yet. Press “Drop the ball”.</td></tr>'}
+function update(){
+ cancelAnimationFrame(raf);p=read();const e=problem(p);$('drop').disabled=!!e;$('rt').textContent=fmt(p.eta);
+ if(e){sim=null;$('msg').textContent=e;$('clock').textContent='– s';show(false);checks();drawPlot();return}
+ sim=run(p);drawRig();drawPlot();checks();$('clock').textContent=sim.T.toFixed(3)+' s';show(true);$('msg').textContent='Predicted reading for this setup. Drop the ball to watch it.'}
+function finish(){$('ir1').setAttribute('fill','var(--red)');$('clock').textContent=sim.T.toFixed(3)+' s';show(true);$('msg').textContent='The ball crossed the bottom IR. Timer stopped.';
+ log.unshift([$('liq').value,`${$('mat').value} ${+(p.d*1000).toFixed(2)} mm`,sim.T.toFixed(3),fmt(sim.es),fmt(sim.ec)]);log=log.slice(0,30);drawLog()}
+function drop(){
+ if(!sim)return;cancelAnimationFrame(raf);drawRig();
+ if(matchMedia('(prefers-reduced-motion:reduce)').matches){place(p.G+p.B);finish();return}
+ show(false);$('msg').textContent='Falling…';let last=performance.now(),t=0,fin=false;
+ const step=n=>{t+=Math.max(0,n-last)/1000*$('speed').value;last=n;place(at(t));if(t>=sim.tir)$('ir0').setAttribute('fill','var(--red)');
+  if(t>=sim.tb&&!fin){fin=true;finish()}if(t>=sim.t)return;
+  if(!fin)$('clock').textContent=Math.max(0,t-sim.tir).toFixed(3)+' s';raf=requestAnimationFrame(step)};raf=requestAnimationFrame(step)}
+// Glycerin: Cheng (2008). Water: Vogel-type fit.
+function visc(n,T){return n==='Glycerin'?12.1*Math.exp((T-1233)*T/(9900+70*T)):n==='Water'?2.414e-5*10**(247.8/(T+133.15)):null}
+function setTemp(){const n=$('liq').value,e=visc(n,+$('T').value);if(e)$('eta').value=+e.toPrecision(3);$('tn').textContent=e?'Changes the viscosity':'Shown on the LCD only for this liquid'}
+function volume(){$('vol').value=+(Math.PI*($('D').value/20)**2*$('L').value).toFixed(2);mass()}
+function mass(){$('ml').value=+($('rhof').value*$('vol').value/1000).toFixed(2)}
+function setLiq(){const l=LIQ[$('liq').selectedIndex];if(l[1]){$('eta').value=l[1];$('rhof').value=l[2]}setTemp();mass()}
+function setMat(){const m=MAT[$('mat').selectedIndex];if(m[1])$('rhob').value=m[1];if(m[2])$('d').value=m[2]}
+$('liq').onchange=()=>{setLiq();update()};$('mat').onchange=()=>{setMat();update()};
+for(const i of F)if($(i).type==='number')$(i).oninput=()=>{if(i==='eta'){$('liq').value='Custom';setTemp()}if(i==='T')setTemp();if(i==='rhof')mass();if(i==='D'||i==='L')volume();if(i==='ml'||i==='vol')$('rhof').value=+($('ml').value/$('vol').value*1000).toFixed(1);if(i==='rhob')$('mat').value='Custom';update()};
+$('drop').onclick=drop;$('clear').onclick=()=>{log=[];drawLog()};
+new ResizeObserver(drawPlot).observe($('plot'));
+const start=s=>{volume();setLiq();setMat();if(s?.v!==6)s={log:s?.log};if(s.f)for(const i of F)if(s.f[i]!=null)$(i).value=s.f[i];if(Array.isArray(s?.log))log=s.log;if(s?.f){const e=$('eta').value;setTemp();$('eta').value=e}drawLog();update()};
+start({});
+}
+</script></body></html>
